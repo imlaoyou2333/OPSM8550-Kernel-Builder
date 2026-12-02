@@ -83,8 +83,11 @@ KERNEL_REPO="${KERNEL_REPO_OVERRIDE:-$DEFAULT_KERNEL_REPO}"
 MODULES_REPO="${MODULES_REPO_OVERRIDE:-$DEFAULT_MODULES_REPO}"
 
 if [[ "$INPUT_BRANCH_MODE" == "Use the recommended branch automatically" ]]; then
-  KERNEL_BRANCH="$(git_ls_remote_retry --symref "$KERNEL_REPO" HEAD \
-    | awk '/^ref:/ {sub("refs/heads/", "", $2); print $2; exit}')"
+  KERNEL_BRANCH="${REQUIRED_KERNEL_BRANCH:-$RECOMMENDED_KERNEL_BRANCH}"
+  if [[ -z "$KERNEL_BRANCH" ]]; then
+    KERNEL_BRANCH="$(git_ls_remote_retry --symref "$KERNEL_REPO" HEAD \
+      | awk '/^ref:/ {sub("refs/heads/", "", $2); print $2; exit}')"
+  fi
   if [[ -z "$KERNEL_BRANCH" ]]; then
     echo "::error::Could not detect the default branch from $KERNEL_REPO"
     exit 1
@@ -101,11 +104,33 @@ else
   fi
 fi
 
+if [[ -n "$REQUIRED_KERNEL_BRANCH" && "$KERNEL_BRANCH" != "$REQUIRED_KERNEL_BRANCH" ]]; then
+  echo "::error::Profile '$INPUT_BUILD_PROFILE' requires '$REQUIRED_KERNEL_BRANCH' for both source trees."
+  exit 1
+fi
+
 MODULES_BRANCH="${MODULES_BRANCH_OVERRIDE:-$KERNEL_BRANCH}"
 
-# Validate source branches before resolving optional root/patch dependencies.
-KERNEL_COMMIT="$(git_resolve_branch_commit "$KERNEL_REPO" "$KERNEL_BRANCH")"
-MODULES_COMMIT="$(git_resolve_branch_commit "$MODULES_REPO" "$MODULES_BRANCH")"
+OP12_A16_SOURCE_COMMITS="${INPUT_OP12_A16_SOURCE_COMMITS:-}"
+if [[ -n "$OP12_A16_SOURCE_COMMITS" ]]; then
+  if [[ "$PROFILE_ID" != sm8650-oneplus12-crdroid || "$ANDROID_BATCH_BUILD" != 0 ||
+        "$KERNEL_BRANCH" != 16.0 ||
+        ( "$INPUT_BRANCH_MODE" != 'I want to select the branch myself' && "$INPUT_BRANCH_MODE" != manual ) ]]; then
+    echo '::error::OP12 Android 16 source pins require the OnePlus 12 crDroid profile with manual branch 16.0.'
+    exit 1
+  fi
+  source_commit_pair='^([0-9a-f]{40}) +([0-9a-f]{40})$'
+  if [[ ! "$OP12_A16_SOURCE_COMMITS" =~ $source_commit_pair ]]; then
+    echo '::error::Enter the full 40-character kernel SHA and modules SHA, in that order, separated by a space.'
+    exit 1
+  fi
+  KERNEL_COMMIT="${BASH_REMATCH[1]}"
+  MODULES_COMMIT="${BASH_REMATCH[2]}"
+else
+  # Validate source branches before resolving optional root/patch dependencies.
+  KERNEL_COMMIT="$(git_resolve_branch_commit "$KERNEL_REPO" "$KERNEL_BRANCH")"
+  MODULES_COMMIT="$(git_resolve_branch_commit "$MODULES_REPO" "$MODULES_BRANCH")"
+fi
 
 resolve_clang_version "$INPUT_CLANG_CHOICE" "$KERNEL_BRANCH"
 infer_android_versions "$KERNEL_BRANCH"
@@ -127,10 +152,12 @@ case "$KSU_TYPE" in
     KSU_REF="dev"
     ;;
   KernelSU-Next-with-susfs|KernelSU-Next-with-susfs-nomount|KernelSU-Next-with-susfs-zeromount)
-    # The official dev branch does not carry the KernelSU-side SUSFS hooks.
-    # This branch tracks it and provides the matching in-tree integration.
     KSU_REPO="https://github.com/pershoot/KernelSU-Next.git"
     KSU_REF="dev-susfs"
+    KSU_COMMIT="8da1b1a82557713259cf3db221618b00d12fa1f5"
+    if [[ "$KSU_TYPE" == *zeromount ]]; then
+      KSU_COMMIT="83349468baf83112f7ed327d6f41ed443f443058"
+    fi
     ;;
   KowSU)
     KSU_REPO="https://github.com/KOWX712/KernelSU.git"
@@ -142,23 +169,33 @@ case "$KSU_TYPE" in
     KSU_COMMIT="$FINASU_COMMIT"
     ;;
   SukiSU-Ultra-with-KPM|SukiSU-Ultra-with-susfs-KPM|SukiSU-Ultra-with-susfs-nomount-KPM|SukiSU-Ultra-with-susfs-zeromount-KPM)
-    KSU_REPO="https://github.com/SukiSU-Ultra/SukiSU-Ultra.git"
-    KSU_REF="main"
-    if [[ "$KSU_TYPE" == *susfs* ]]; then
-      # The October main tree changed the hook ABI beyond our guarded SUSFS
-      # patches. Pin the revision that passed the full SUSFS/NoMount/KPM build.
-      KSU_REF="7fbbb1f12e2410b69c8ebf958be84f165b8d0c93"
-      KSU_COMMIT="$KSU_REF"
-    fi
+    KSU_REPO="https://github.com/SukiSU-Nova/SukiSU-Nova.git"
+    case "$KSU_TYPE" in
+      *zeromount*)
+        # ZeroMount still targets the v2.3.0 VFS patch layout.
+        KSU_REF="7fbbb1f12e2410b69c8ebf958be84f165b8d0c93"
+        KSU_COMMIT="$KSU_REF"
+        ;;
+      *susfs*)
+        KSU_REF="builtin-new"
+        KSU_COMMIT="5a3ec4145059ed2c4f22c70a16a28a616e104c33"
+        ;;
+      *)
+        KSU_REF="v3.0.0"
+        KSU_COMMIT="c60f21b9e00e35e898f8d21e0612465b76b9beec"
+        ;;
+    esac
     ;;
   BakaSU*)
     KSU_REPO="https://github.com/Baka-SU/BakaSU.git"
     KSU_REF="main"
     if [[ "$KSU_TYPE" == *susfs* ]]; then
-      # Latest main suspends SUSFS builds until its SELinux hooks are updated.
-      # Retain the revision that passed the full three-variant build on Sep 27.
-      KSU_REF="fa8311f632a215b5381ec644627c6198d1e8a13e"
-      KSU_COMMIT="$KSU_REF"
+      if [[ "$KSU_TYPE" == *zeromount* ]]; then
+        KSU_REF="fa8311f632a215b5381ec644627c6198d1e8a13e"
+        KSU_COMMIT="$KSU_REF"
+      else
+        KSU_COMMIT="44011d7bfb16c2a1fce585c4614128b8f10e780b"
+      fi
     fi
     ;;
 esac
@@ -182,15 +219,23 @@ if [[ "$KSU_TYPE" == *susfs* ]]; then
   resolve_susfs_settings "$SOC" "$KERNEL_BRANCH"
   case "$KSU_TYPE" in
     FinaSU-with-susfs|FinaSU-with-susfs-nomount)
+      SUSFS_MIN_VERSION="2.4.0"
       SUSFS_COMMIT="$(finasu_susfs_commit "$SUSFS_REF")"
       ;;
-    SukiSU-Ultra-with-susfs-KPM|SukiSU-Ultra-with-susfs-nomount-KPM|SukiSU-Ultra-with-susfs-zeromount-KPM|BakaSU-with-susfs|BakaSU-with-susfs-nomount|BakaSU-with-susfs-zeromount)
+    KernelSU-Next-with-susfs-zeromount)
+      SUSFS_COMMIT="$(kernelsu_next_zeromount_susfs_commit "$SUSFS_REF")"
+      ;;
+    KernelSU-Next-with-susfs*)
+      SUSFS_MIN_VERSION="2.4.0"
+      SUSFS_COMMIT="$(susfs_v24_commit "$SUSFS_REF")"
+      ;;
+    SukiSU-Ultra-with-susfs-KPM|SukiSU-Ultra-with-susfs-nomount-KPM|BakaSU-with-susfs|BakaSU-with-susfs-nomount)
+      SUSFS_MIN_VERSION="2.4.0"
+      SUSFS_COMMIT="$(susfs_v24_commit "$SUSFS_REF")"
+      ;;
+    SukiSU-Ultra-with-susfs-zeromount-KPM|BakaSU-with-susfs-zeromount)
       SUSFS_COMMIT="$(su_session_compatible_susfs_commit "$SUSFS_REF")"
       echo "::notice::Using su-session-compatible SUSFS v2.3.0 commit $SUSFS_COMMIT for $SUSFS_REF ($KSU_TYPE)."
-      ;;
-    *)
-      SUSFS_COMMIT="$(git_ls_remote_retry --exit-code "$SUSFS_REPO" "refs/heads/${SUSFS_REF}" \
-        | awk 'NR == 1 {print $1}')"
       ;;
   esac
   if [[ ! "$SUSFS_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
@@ -219,7 +264,7 @@ NOMOUNT_REF=""
 NOMOUNT_COMMIT=""
 if [[ "$KSU_TYPE" == *nomount* ]]; then
   if [[ "$KSU_TYPE" == FinaSU* ]]; then
-    # Use FinaSU's vendored v22 driver, matching its Manager/ksud wire ABI.
+    # Match the Manager/ksud wire ABI with FinaSU's vendored driver.
     NOMOUNT_REPO="$KSU_REPO"
     NOMOUNT_REF="$FINASU_RELEASE:userspace/nomount"
     NOMOUNT_COMMIT="$FINASU_COMMIT"
@@ -238,7 +283,7 @@ fi
 # fail during profile resolution. Use the canonical upstream and pin the tested
 # revision so packaging does not change underneath otherwise identical builds.
 ANYKERNEL_REPO="https://github.com/osm0sis/AnyKernel3.git"
-ANYKERNEL_COMMIT="020dfeccf9d7e962a48400fc94d3e451df92eead"
+ANYKERNEL_COMMIT="41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1"
 
 case "$KERNEL_SOURCE" in
   OnePlusOSS)

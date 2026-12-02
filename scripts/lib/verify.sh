@@ -7,6 +7,25 @@ verify_kpm_source_integration() {
   local ksu_kernel_dir="$1"
   local kpm_object
 
+  if [[ "$KSU_TYPE" == *KPM && "$KSU_TYPE" != *zeromount* ]]; then
+    local wiring="$ksu_kernel_dir/Kbuild"
+    local resolver="$ksu_kernel_dir/infra/symbol_resolver.c"
+    if [[ -f "$ksu_kernel_dir/ksu.c" ]]; then
+      wiring="$ksu_kernel_dir/ksu.c"
+      resolver="$ksu_kernel_dir/downstream/kallsyms_common.h"
+    fi
+    grep -Eq '^[[:space:]]*config KPM$' "$ksu_kernel_dir/Kconfig" || return 1
+    for kpm_object in compact kpm super_access; do
+      test -s "$ksu_kernel_dir/extension/kpm/$kpm_object.c" || return 1
+      grep -Eq "extension/kpm/$kpm_object\.(o|c)([[:space:]]|\"|$)" "$wiring" || return 1
+    done
+    grep -Fxq '#define SUKISU_KPM_ABI_VERSION 2' "$ksu_kernel_dir/extension/kpm/bridge.h" || return 1
+    grep -Fq 'sukisu_kpm_bridge' "$ksu_kernel_dir/extension/kpm/kpm.c" || return 1
+    grep -Fq 'find_kernel_symbol_exact' "$resolver" || return 1
+    printf 'sukisu_commit=%s\nkpm_bridge_abi=2\n' "$KSU_COMMIT" | tee kpm-source-proof.txt
+    return
+  fi
+
   test -f "${ksu_kernel_dir}/kpm/kpm.c" || {
     echo "::error::SukiSU KPM loader source is missing at ${ksu_kernel_dir}/kpm/kpm.c."
     exit 1
@@ -61,6 +80,24 @@ verify_kpm_binary_presence() {
   local object_file="out/${KSU_DRIVER_DIR:?}/kernelsu/kpm/kpm.o"
   local resolver_object="out/${KSU_DRIVER_DIR}/kernelsu/infra/symbol_resolver.o"
   local llvm_nm="${CLANG_ROOT:?}/llvm-nm"
+
+  if [[ "$KSU_TYPE" == *KPM && "$KSU_TYPE" != *zeromount* ]]; then
+    local compiled_symbols
+    object_file="out/${KSU_DRIVER_DIR}/kernelsu/extension/kpm/kpm.o"
+    if [[ -f "$KSU_KERNEL_DIR/ksu.c" ]]; then
+      object_file="out/${KSU_DRIVER_DIR}/kernelsu/ksu.o"
+    fi
+    compiled_symbols="$("$llvm_nm" --defined-only "$object_file")" || return 1
+    if ! grep -Eq '[[:space:]][Tt][[:space:]]+sukisu_kpm_bridge([.$][^[:space:]]*)?$' <<< "$compiled_symbols"; then
+      echo "::error::Compiled SukiSU Nova KPM bridge is missing from $object_file."
+      return 1
+    fi
+    {
+      printf 'kernel_commit=%s\nsukisu_commit=%s\nkpm_bridge_abi=2\n' "$KERNEL_COMMIT" "$KSU_COMMIT"
+      grep -E '[[:space:]]sukisu_kpm_bridge([.$][^[:space:]]*)?$' <<< "$compiled_symbols"
+    } | tee kpm-proof.txt
+    return
+  fi
 
   # The composite kernelsu.o is an LTO intermediate. GNU nm cannot reliably
   # report its LLVM symbols even though the final vmlinux resolves their users.
@@ -269,15 +306,14 @@ verify_susfs_binary_presence() {
   } | tee susfs-proof.txt
 }
 
-# A partial Kbuild succeeds with unresolved hooks. Compare the kernel callers
-# with global driver definitions so validation catches ABI drift before Image's
-# final link, including LLVM bitcode objects when LTO is enabled.
+# A partial Kbuild succeeds with unresolved hooks. Check for global definitions
+# in both kernel and driver objects, including LLVM bitcode when LTO is enabled.
 verify_susfs_hook_linkage() {
   local llvm_nm="${CLANG_ROOT:?}/llvm-nm"
   local driver_objects="out/${KSU_DRIVER_DIR:?}/kernelsu"
   local object_file definitions required missing
   local caller_objects=(out/fs/exec.o out/security/selinux/hooks.o out/security/selinux/selinuxfs.o)
-  local provider_objects=(out/fs/susfs.o)
+  local provider_objects=(out/fs/susfs.o out/security/selinux/ss/services.o)
   local ksu_objects=()
 
   if [[ "$KSU_TYPE" == FinaSU* ]]; then
@@ -308,11 +344,11 @@ verify_susfs_hook_linkage() {
     | awk '$2 == "U" && $1 ~ /^(__)?ksu_|^susfs_|^my_/ {print $1}' | sort -u)" || return 1
   missing="$(comm -23 <(printf '%s\n' "$required") <(printf '%s\n' "$definitions"))"
   if [[ -n "$missing" ]]; then
-    echo "::error::SUSFS kernel hooks require symbols absent from the selected KernelSU driver:"
+    echo "::error::SUSFS hook symbols are missing from the compiled kernel and KernelSU providers:"
     printf '%s\n' "$missing"
     return 1
   fi
-  echo "[+] SUSFS exec and SELinux hooks match the compiled KernelSU/SUSFS symbols."
+  echo "[+] SUSFS exec and SELinux hooks match the compiled kernel and KernelSU symbols."
 }
 
 verify_nomount_source_integration() {

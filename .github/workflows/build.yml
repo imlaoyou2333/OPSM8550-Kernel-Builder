@@ -20,11 +20,12 @@ on:
           - SM8550 | OnePlus 11 / 12R | LineageOS (recommended)
           - SM8550 | OnePlus 11 / 12R | crDroid
           - SM8550 | OnePlus 12R | development
+          - SM8550 | OnePlus 12R | Lunaris-AOSP
           - SM8650 | OnePlus 12 | OnePlus official
           - SM8650 | OnePlus 12 | LineageOS (recommended)
           - SM8650 | OnePlus 12 | crDroid
       branch_mode:
-        description: Use the default branch, select one manually, or build both Android 16 and 17 (crDroid only)
+        description: Use the recommended branch, select one manually, or build both Android 16 and 17 (crDroid only)
         required: true
         type: choice
         default: Use the recommended branch automatically
@@ -54,7 +55,11 @@ on:
           - seventeen
           - sixteen-qpr2
           - sixteen-qpr1
+          - lunaris-16.2
           - fifteen
+          - oneplus/sm8450_v_15.0.0_oneplus_10_pro
+          - oneplus/sm8550_v_15.0.0_oneplus11
+          - oneplus/sm8650_v_15.0.0_oneplus12
           - oneplus/sm8450_b_16.0_oneplus_10_pro
           - oneplus/sm8550_b_16.0.0_oneplus_11
           - oneplus/sm8550_b_16.0.0_oneplus_12r
@@ -128,6 +133,10 @@ on:
         options:
           - Strict GKI module checks (default)
           - Use existing ROM system_dlkm modules (experimental)
+      op12_a16_source_commits:
+        description: "Optional for manual OP12 crDroid 16.0 builds: full kernel SHA, then full modules SHA, separated by a space"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -183,7 +192,7 @@ jobs:
         kernel_branch: ${{ fromJSON(inputs.branch_mode == 'Build Android 16 + 17 (crDroid batch)' && '["16.0","17.0"]' || '["selected"]') }}
         root_solution: ${{ fromJSON(inputs.root_solution == 'Build all 3 featured SUSFS variants (batch)' && '["SukiSU Ultra + SUSFS + NoMount + KPM (experimental)","BakaSU + SUSFS + NoMount (experimental)","KernelSU-Next + SUSFS + NoMount (experimental)"]' || inputs.root_solution == 'Build all 3 ZeroMount variants (batch)' && '["SukiSU Ultra + SUSFS + ZeroMount + KPM (experimental)","BakaSU + SUSFS + ZeroMount (experimental)","KernelSU-Next + SUSFS + ZeroMount (experimental)"]' || format('["{0}"]', inputs.root_solution)) }}
     concurrency:
-      group: kernel-ci-${{ github.ref_name }}-${{ inputs.build_profile }}-${{ matrix.root_solution }}-${{ matrix.kernel_branch }}-${{ inputs.branch_mode }}-${{ inputs.kernel_branch }}-${{ inputs.clang_choice }}-${{ inputs.rom_gki_module_compat }}-lxc-${{ inputs.enable_lxc_support }}-ntsync-${{ inputs.enable_ntsync_support }}-${{ inputs.build_mode }}
+      group: "kernel-ci-${{ github.ref_name }}-${{ inputs.build_profile }}-${{ matrix.root_solution }}-${{ matrix.kernel_branch }}-${{ inputs.branch_mode }}-${{ inputs.kernel_branch }}-${{ inputs.clang_choice }}-${{ inputs.rom_gki_module_compat }}-${{ inputs.op12_a16_source_commits }}-lxc-${{ inputs.enable_lxc_support }}-ntsync-${{ inputs.enable_ntsync_support }}-${{ inputs.build_mode }}"
       cancel-in-progress: true
 
     env:
@@ -208,6 +217,7 @@ jobs:
           INPUT_ROOT_SOLUTION: ${{ matrix.root_solution }}
           INPUT_BUILD_MODE: ${{ inputs.build_mode }}
           INPUT_ROM_GKI_MODULE_COMPAT: ${{ inputs.rom_gki_module_compat }}
+          INPUT_OP12_A16_SOURCE_COMMITS: ${{ inputs.op12_a16_source_commits }}
         run: bash scripts/resolve-profile.sh
 
       - name: Set build metadata
@@ -333,7 +343,7 @@ jobs:
 
       - name: Upload flashable package
         if: success() && inputs.build_mode != 'Patch/config validation only'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.metadata.outputs.artifact_name }}
           if-no-files-found: error
@@ -343,7 +353,7 @@ jobs:
 
       - name: Upload build diagnostics
         if: always() && steps.resolve.outcome == 'success'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ env.DIAGNOSTICS_NAME }}
           if-no-files-found: warn
@@ -398,7 +408,7 @@ jobs:
           persist-credentials: false
 
       - name: Download verified build outputs
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: kernel-package-${{ github.run_id }}-${{ github.run_attempt }}-*
           path: release-packages

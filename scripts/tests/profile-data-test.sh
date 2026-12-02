@@ -37,7 +37,7 @@ assert_eq() {
 
 profiles=()
 mapfile -t profiles < <(list_build_profiles)
-assert_eq "12" "${#profiles[@]}" "profile count"
+assert_eq "13" "${#profiles[@]}" "profile count"
 
 WORKFLOW_FILE="${SCRIPT_DIR}/../../.github/workflows/build.yml"
 UPSTREAM_HEALTH_WORKFLOW="${SCRIPT_DIR}/../../.github/workflows/upstream-health.yml"
@@ -107,7 +107,7 @@ grep -Fq 'GIT_TERMINAL_PROMPT=0 git -C "$repo_dir" fetch' "$GIT_HELPERS_SCRIPT" 
   || fail "git fetch must not wait for credentials in CI"
 grep -Fq 'ANYKERNEL_REPO="https://github.com/osm0sis/AnyKernel3.git"' "$RESOLVER_SCRIPT" \
   || fail "resolver must use the canonical live AnyKernel3 repository"
-grep -Fq 'ANYKERNEL_COMMIT="020dfeccf9d7e962a48400fc94d3e451df92eead"' "$RESOLVER_SCRIPT" \
+grep -Fq 'ANYKERNEL_COMMIT="41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1"' "$RESOLVER_SCRIPT" \
   || fail "resolver must pin the tested AnyKernel3 revision"
 grep -Fq 'sanitize_cached_anykernel_checkout AnyKernel3' "$ANYKERNEL_PACKAGE_SCRIPT" \
   || fail "AnyKernel packaging must sanitize a restored checkout"
@@ -140,10 +140,10 @@ awk '
 ' "$UPSTREAM_HEALTH_WORKFLOW" \
   || fail "upstream health must exercise KPM on the crDroid OnePlus 12 source"
 
-expected_socs=(sm7550 sm7550 sm8450 sm8450 sm8550 sm8550 sm8550 sm8550 sm8550 sm8650 sm8650 sm8650)
-expected_upstream_socs=(sm8550 sm8550 sm8450 sm8450 sm8550 sm8550 sm8550 sm8550 sm8550 sm8650 sm8650 sm8650)
-expected_codenames=(benz benz negroni ovaltine salami salami "salami aston astonc" "salami aston astonc" "aston astonc" waffle waffle waffle)
-expected_devices=("benz OP5D3FL1 CPH2613" "benz OP5D3FL1 CPH2613" "negroni OP516EL1 OP516FL1" "ovaltine OP5551L1 OP5552L1" "salami OP591BL1 OP594DL1" "salami OP591BL1 OP594DL1" "salami OP591BL1 OP594DL1 aston OP5D35L1 astonc OP5CF9L1" "salami OP591BL1 OP594DL1 aston OP5D35L1 astonc OP5CF9L1" "aston OP5D35L1 astonc OP5CF9L1" "waffle OP5929L1 OP595DL1" "waffle OP5929L1 OP595DL1" "waffle OP5929L1 OP595DL1")
+expected_socs=(sm7550 sm7550 sm8450 sm8450 sm8550 sm8550 sm8550 sm8550 sm8550 sm8550 sm8650 sm8650 sm8650)
+expected_upstream_socs=(sm8550 sm8550 sm8450 sm8450 sm8550 sm8550 sm8550 sm8550 sm8550 sm8550 sm8650 sm8650 sm8650)
+expected_codenames=(benz benz negroni ovaltine salami salami "salami aston astonc" "salami aston astonc" "aston astonc" aston waffle waffle waffle)
+expected_devices=("benz OP5D3FL1 CPH2613" "benz OP5D3FL1 CPH2613" "negroni OP516EL1 OP516FL1" "ovaltine OP5551L1 OP5552L1" "salami OP591BL1 OP594DL1" "salami OP591BL1 OP594DL1" "salami OP591BL1 OP594DL1 aston OP5D35L1 astonc OP5CF9L1" "salami OP591BL1 OP594DL1 aston OP5D35L1 astonc OP5CF9L1" "aston OP5D35L1 astonc OP5CF9L1" "aston OP5D35L1" "waffle OP5929L1 OP595DL1" "waffle OP5929L1 OP595DL1" "waffle OP5929L1 OP595DL1")
 
 for i in "${!profiles[@]}"; do
   resolve_build_profile "${profiles[$i]}"
@@ -187,6 +187,33 @@ assert_eq "https://github.com/osm1019/kernel_oneplus_sm8550.git" "$KERNEL_REPO_O
 assert_eq "https://github.com/osm1019/android_kernel_oneplus_sm8550-modules.git" "$MODULES_REPO_OVERRIDE" "LunarisOS modules repository"
 assert_eq "los" "$MODULES_BRANCH_OVERRIDE" "LunarisOS modules branch"
 assert_eq "lunarisos" "$SOURCE_SLUG" "LunarisOS source slug"
+
+resolve_build_profile "SM8550 | OnePlus 12R | Lunaris-AOSP"
+assert_eq "gaurav-paul9" "$KERNEL_SOURCE" "Lunaris-AOSP source owner"
+assert_eq "lunaris-16.2" "$REQUIRED_KERNEL_BRANCH" "Lunaris-AOSP required branch"
+assert_eq "" "$MODULES_BRANCH_OVERRIDE" "Lunaris-AOSP modules follow the kernel branch"
+assert_eq "" "$KERNEL_MAKE_FLAGS" "Lunaris-AOSP uses standard SM8550 fragments"
+resolve_clang_version "Recommended (auto-select based on branch)" "$REQUIRED_KERNEL_BRANCH"
+assert_eq "clang-r563880c" "$CLANG_VERSION" "Lunaris-AOSP compiler"
+infer_android_versions "$REQUIRED_KERNEL_BRANCH"
+assert_eq "16" "$SUPPORTED_ANDROID_VERSIONS" "Lunaris-AOSP Android version"
+grep -Fxq '          - lunaris-16.2' <<< "$kernel_branch_input" \
+  || fail "workflow must offer the Lunaris-AOSP branch"
+grep -Fq 'profile: SM8550 | OnePlus 12R | Lunaris-AOSP' "$UPSTREAM_HEALTH_WORKFLOW" \
+  || fail "upstream health must exercise the Lunaris-AOSP OnePlus 12R source"
+if lunaris_wrong_branch_output="$(
+  INPUT_BUILD_PROFILE='SM8550 | OnePlus 12R | Lunaris-AOSP' \
+    INPUT_BRANCH_MODE=manual INPUT_KERNEL_BRANCH=seventeen \
+    INPUT_ROOT_SOLUTION='No root changes' \
+    INPUT_CLANG_CHOICE='Recommended (auto-select based on branch)' \
+    INPUT_BUILD_MODE='Patch/config validation only' \
+    GITHUB_ENV=/dev/null GITHUB_OUTPUT=/dev/null GITHUB_STEP_SUMMARY=/dev/null \
+    bash "$RESOLVER_SCRIPT" 2>&1
+)"; then
+  fail "Lunaris-AOSP must reject branches for other ROMs"
+fi
+grep -Fq "requires 'lunaris-16.2' for both source trees" <<< "$lunaris_wrong_branch_output" \
+  || fail "Lunaris-AOSP rejected an unsupported branch for the wrong reason"
 
 resolve_root_solution "BakaSU + SUSFS"
 assert_eq "BakaSU-with-susfs" "$KSU_TYPE" "root mapping"
@@ -588,6 +615,33 @@ for finasu_choice in 'FinaSU + SUSFS (experimental)' 'FinaSU + NoMount (experime
   done
 done
 
+for mount_variant in NoMount ZeroMount; do
+  expected_driver=8da1b1a82557713259cf3db221618b00d12fa1f5
+  expected_susfs="$(susfs_v24_commit gki-android14-5.15)"
+  expected_floor=2.4.0
+  if [[ "$mount_variant" == ZeroMount ]]; then
+    expected_driver=83349468baf83112f7ed327d6f41ed443f443058
+    expected_susfs="$(kernelsu_next_zeromount_susfs_commit gki-android14-5.15)"
+    expected_floor=2.3.0
+  fi
+  : > "$RESOLVER_FIXTURE_DIR/env"
+  PATH="$RESOLVER_FIXTURE_DIR/bin:$PATH" RESOLVER_REAL_GIT="$RESOLVER_REAL_GIT" \
+  INPUT_BUILD_PROFILE='SM8550 | OnePlus 11 / 12R | LineageOS (recommended)' \
+  INPUT_BRANCH_MODE=manual INPUT_KERNEL_BRANCH=lineage-23.0 \
+  INPUT_CLANG_CHOICE='Recommended (auto-select based on branch)' \
+  INPUT_ROOT_SOLUTION="KernelSU-Next + SUSFS + $mount_variant (experimental)" \
+  INPUT_BUILD_MODE='Patch/config validation only' \
+  GITHUB_ENV="$RESOLVER_FIXTURE_DIR/env" GITHUB_OUTPUT="$RESOLVER_FIXTURE_DIR/output" \
+  GITHUB_STEP_SUMMARY="$RESOLVER_FIXTURE_DIR/summary" \
+    bash "$RESOLVER_SCRIPT" > "$RESOLVER_FIXTURE_DIR/log"
+  grep -Fxq "KSU_COMMIT=$expected_driver" "$RESOLVER_FIXTURE_DIR/env" \
+    || fail "KernelSU-Next $mount_variant driver pin"
+  grep -Fxq "SUSFS_COMMIT=$expected_susfs" "$RESOLVER_FIXTURE_DIR/env" \
+    || fail "KernelSU-Next $mount_variant SUSFS pin"
+  grep -Fxq "SUSFS_MIN_VERSION=$expected_floor" "$RESOLVER_FIXTURE_DIR/env" \
+    || fail "KernelSU-Next $mount_variant SUSFS version floor"
+done
+
 for crdroid_profile in \
   "SM7550 | OnePlus Nord CE4 | crDroid (recommended for crDroid)" \
   "SM8550 | OnePlus 11 / 12R | crDroid" \
@@ -650,6 +704,38 @@ for crdroid_profile in \
   done
 done
 
+# Verify historical source pins survive even when branch heads have advanced.
+pinned_kernel=3333333333333333333333333333333333333333
+pinned_modules=4444444444444444444444444444444444444444
+for pin_case in valid missing-modules wrong-branch; do
+  source_pins="$pinned_kernel $pinned_modules"
+  pin_branch=16.0
+  case "$pin_case" in
+    missing-modules) source_pins="$pinned_kernel" ;;
+    wrong-branch) pin_branch=17.0 ;;
+  esac
+  : > "$RESOLVER_FIXTURE_DIR/env"
+  if PATH="$RESOLVER_FIXTURE_DIR/bin:$PATH" RESOLVER_REAL_GIT="$RESOLVER_REAL_GIT" \
+    INPUT_BUILD_PROFILE='SM8650 | OnePlus 12 | crDroid' \
+    INPUT_BRANCH_MODE='I want to select the branch myself' INPUT_KERNEL_BRANCH="$pin_branch" \
+    INPUT_CLANG_CHOICE='Recommended (auto-select based on branch)' \
+    INPUT_ROOT_SOLUTION='No root changes' INPUT_BUILD_MODE='Patch/config validation only' \
+    INPUT_ROM_GKI_MODULE_COMPAT='Use existing ROM system_dlkm modules (experimental)' \
+    INPUT_OP12_A16_SOURCE_COMMITS="$source_pins" \
+    GITHUB_ENV="$RESOLVER_FIXTURE_DIR/env" GITHUB_OUTPUT="$RESOLVER_FIXTURE_DIR/output" \
+    GITHUB_STEP_SUMMARY="$RESOLVER_FIXTURE_DIR/summary" \
+      bash "$RESOLVER_SCRIPT" > "$RESOLVER_FIXTURE_DIR/log" 2>&1; then
+    [[ "$pin_case" == valid ]] || fail "resolver accepted invalid source pins: $pin_case"
+    for expected_field in "KERNEL_COMMIT=$pinned_kernel" "MODULES_COMMIT=$pinned_modules" \
+      KERNEL_BRANCH=16.0 MODULES_BRANCH=16.0 ROM_GKI_MODULE_COMPAT=1; do
+      grep -Fxq "$expected_field" "$RESOLVER_FIXTURE_DIR/env" || fail "source pins missing $expected_field"
+    done
+  else
+    [[ "$pin_case" != valid ]] || fail 'resolver rejected valid OP12 Android 16 source pins'
+    [[ ! -s "$RESOLVER_FIXTURE_DIR/env" ]] || fail 'invalid source pins exported a partial profile'
+  fi
+done
+
 # A batch job must not silently resolve a non-crDroid source to another Android
 # version, or accept a forgotten matrix expansion.
 for invalid_batch_case in unsupported-profile unexpanded-mode invalid-flag; do
@@ -697,25 +783,26 @@ for suki_preset in \
   GITHUB_OUTPUT="$RESOLVER_FIXTURE_DIR/output" \
   GITHUB_STEP_SUMMARY="$RESOLVER_FIXTURE_DIR/summary" \
     bash "$RESOLVER_SCRIPT" > "$RESOLVER_FIXTURE_DIR/log"
-  if [[ "${suki_preset,,}" == *susfs* ]]; then
-    grep -Fxq 'SUSFS_MIN_VERSION=2.3.0' "$RESOLVER_FIXTURE_DIR/env" \
-      || fail "$suki_preset lost the SUSFS v2.3.0 version floor"
-    grep -Fxq "SUSFS_COMMIT=$(su_session_compatible_susfs_commit gki-android14-5.15)" \
-      "$RESOLVER_FIXTURE_DIR/env" \
-      || fail "$suki_preset lost the updated SUSFS pin"
-  fi
-  if [[ "$suki_preset" == ReSukiSU* && "${suki_preset,,}" == *susfs* ]]; then
-    grep -Fxq 'KSU_COMMIT=fa8311f632a215b5381ec644627c6198d1e8a13e' "$RESOLVER_FIXTURE_DIR/env" \
-      || fail "$suki_preset lost its compatible ReSukiSU pin"
-  elif [[ "$suki_preset" == *SUSFS* ]]; then
-    grep -Fxq 'KSU_COMMIT=7fbbb1f12e2410b69c8ebf958be84f165b8d0c93' "$RESOLVER_FIXTURE_DIR/env" \
-      || fail "$suki_preset lost its compatible SukiSU pin"
-  else
-    grep -Fxq 'KSU_REF=main' "$RESOLVER_FIXTURE_DIR/env" \
-      || fail "$suki_preset must track main"
-    grep -Fxq 'KSU_COMMIT=1111111111111111111111111111111111111111' "$RESOLVER_FIXTURE_DIR/env" \
-      || fail "$suki_preset must resolve the current upstream commit"
-  fi
+  case "$suki_preset" in
+    *ZeroMount*)
+      grep -Fxq 'SUSFS_MIN_VERSION=2.3.0' "$RESOLVER_FIXTURE_DIR/env"
+      grep -Fxq "SUSFS_COMMIT=$(su_session_compatible_susfs_commit gki-android14-5.15)" "$RESOLVER_FIXTURE_DIR/env"
+      ;;
+    *SUSFS*|*susfs*)
+      grep -Fxq 'SUSFS_MIN_VERSION=2.4.0' "$RESOLVER_FIXTURE_DIR/env"
+      grep -Fxq "SUSFS_COMMIT=$(susfs_v24_commit gki-android14-5.15)" "$RESOLVER_FIXTURE_DIR/env"
+      ;;
+  esac
+  case "$suki_preset" in
+    ReSukiSU*ZeroMount*) expected_commit=fa8311f632a215b5381ec644627c6198d1e8a13e ;;
+    ReSukiSU*SUSFS*|ReSukiSU*susfs*) expected_commit=44011d7bfb16c2a1fce585c4614128b8f10e780b ;;
+    ReSukiSU) expected_commit=1111111111111111111111111111111111111111 ;;
+    *ZeroMount*) expected_commit=7fbbb1f12e2410b69c8ebf958be84f165b8d0c93 ;;
+    *SUSFS*) expected_commit=5a3ec4145059ed2c4f22c70a16a28a616e104c33 ;;
+    *) expected_commit=c60f21b9e00e35e898f8d21e0612465b76b9beec ;;
+  esac
+  grep -Fxq "KSU_COMMIT=$expected_commit" "$RESOLVER_FIXTURE_DIR/env" \
+    || fail "$suki_preset did not resolve the expected driver commit"
 done
 
 # Exercise the real resolver with deterministic refs, including legacy inputs.
@@ -761,15 +848,20 @@ done
         grep -Fxq 'KSU_REPO=https://github.com/Baka-SU/BakaSU.git' "$BAKASU_RESOLVER_FIXTURE/env" \
           || fail "resolver did not use the canonical BakaSU repository"
         if [[ "$KSU_TYPE" == *susfs* ]]; then
-          grep -Fxq 'SUSFS_MIN_VERSION=2.3.0' "$BAKASU_RESOLVER_FIXTURE/env" \
-            || fail "resolver lost the SUSFS v2.3.0 version floor"
-          grep -Fxq 'KSU_COMMIT=fa8311f632a215b5381ec644627c6198d1e8a13e' "$BAKASU_RESOLVER_FIXTURE/env" \
-            || fail "resolver lost the compatible BakaSU SUSFS pin"
-          grep -Fxq "SUSFS_REF=${bakasu_susfs_refs[$target]}" "$BAKASU_RESOLVER_FIXTURE/env" \
-            || fail "resolver chose the wrong BakaSU SUSFS branch"
-          grep -Fxq "SUSFS_COMMIT=$(su_session_compatible_susfs_commit "${bakasu_susfs_refs[$target]}")" \
-            "$BAKASU_RESOLVER_FIXTURE/env" \
-            || fail "resolver lost the matching BakaSU SUSFS ABI pin"
+          susfs_ref="${bakasu_susfs_refs[$target]}"
+          if [[ "$KSU_TYPE" == *zeromount ]]; then
+            expected_version=2.3.0
+            expected_commit=fa8311f632a215b5381ec644627c6198d1e8a13e
+            expected_susfs="$(su_session_compatible_susfs_commit "$susfs_ref")"
+          else
+            expected_version=2.4.0
+            expected_commit=44011d7bfb16c2a1fce585c4614128b8f10e780b
+            expected_susfs="$(susfs_v24_commit "$susfs_ref")"
+          fi
+          grep -Fxq "SUSFS_MIN_VERSION=$expected_version" "$BAKASU_RESOLVER_FIXTURE/env"
+          grep -Fxq "KSU_COMMIT=$expected_commit" "$BAKASU_RESOLVER_FIXTURE/env"
+          grep -Fxq "SUSFS_REF=$susfs_ref" "$BAKASU_RESOLVER_FIXTURE/env"
+          grep -Fxq "SUSFS_COMMIT=$expected_susfs" "$BAKASU_RESOLVER_FIXTURE/env"
           if grep -Fq 'https://gitlab.com/simonpunk/susfs4ksu.git' "$BAKASU_RESOLVER_FIXTURE/git.log"; then
             fail "pinned BakaSU SUSFS presets must not resolve the latest SUSFS branch"
           fi
@@ -796,7 +888,7 @@ done
 (
   hook_fixture="${NOMOUNT_FIXTURE_DIR}/susfs-hook-linkage"
   mkdir -p "$hook_fixture/toolchain" "$hook_fixture/out/fs" \
-    "$hook_fixture/out/security/selinux" "$hook_fixture/out/drivers/kernelsu"
+    "$hook_fixture/out/security/selinux/ss" "$hook_fixture/out/drivers/kernelsu"
   cd "$hook_fixture"
   CLANG_ROOT="$hook_fixture/toolchain"
   KSU_DRIVER_DIR=drivers
@@ -822,9 +914,13 @@ EOF
   "${hook_cc[@]}" -c caller.c -o out/fs/exec.o
   printf '%s\n' 'void local_selinux_hook(void) {}' > caller.c
   "${hook_cc[@]}" -c caller.c -o out/security/selinux/hooks.o
+  printf '%s\n' 'extern void susfs_security_context_to_sid(void);' \
+    'void selinuxfs_hook(void) { susfs_security_context_to_sid(); }' > caller.c
   "${hook_cc[@]}" -c caller.c -o out/security/selinux/selinuxfs.o
+  printf '%s\n' 'void susfs_security_context_to_sid(void) {}' > services.c
+  "${hook_cc[@]}" -c services.c -o out/security/selinux/ss/services.o
   verify_susfs_hook_linkage >/dev/null \
-    || fail "matching legacy SUSFS hook ABI was rejected"
+    || fail "SUSFS hook linkage rejected a definition from SELinux services.o"
   cat > caller.c <<'EOF'
 extern void ksu_preinit_handle_post_execveat(void), ksu_setup_preinit_file(void);
 extern void my_setprocattr(void), my_write_context(void), my_write_access(void);
@@ -900,7 +996,7 @@ assert_eq \
   "$(sha256sum "$ZEROMOUNT_FIXTURE_DIR/fs/stat-6.1.c" | cut -d' ' -f1)" \
   "ZeroMount 6.1 declaration-free compatibility"
 
-mkdir -p "$SUSFS_VENDOR_FIXTURE_DIR/fs"
+mkdir -p "$SUSFS_VENDOR_FIXTURE_DIR/fs" "$SUSFS_VENDOR_FIXTURE_DIR/mm"
 cat > "$SUSFS_VENDOR_FIXTURE_DIR/fs/namespace.c" <<'EOF'
 #include <linux/mnt_idmapping.h>
 
@@ -924,6 +1020,23 @@ cat > "$SUSFS_VENDOR_FIXTURE_DIR/fs/super.c.rej" <<'EOF'
 +#include <linux/susfs_def.h>
 +extern bool susfs_is_current_ksu_domain(void);
 EOF
+cat > "$SUSFS_VENDOR_FIXTURE_DIR/mm/memory.c" <<'EOF'
+#include <linux/vmalloc.h>
+#include <linux/swap_slots.h>
+#include <trace/hooks/mm.h>
+EOF
+cp "$SUSFS_VENDOR_FIXTURE_DIR/mm/memory.c" "$SUSFS_VENDOR_FIXTURE_DIR/memory-original.c"
+cat > "$SUSFS_VENDOR_FIXTURE_DIR/mm/memory.c.rej" <<'EOF'
+--- mm/memory.c
++++ mm/memory.c
+@@ -77,2 +77,5 @@
+ #include <linux/vmalloc.h>
++#ifdef CONFIG_KSU_SUSFS_SUS_MAP
++#include <linux/susfs_def.h>
++#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP
+ #include <trace/hooks/mm.h>
+EOF
+cp "$SUSFS_VENDOR_FIXTURE_DIR/mm/memory.c.rej" "$SUSFS_VENDOR_FIXTURE_DIR/memory-include.patch"
 (
   cd "$SUSFS_VENDOR_FIXTURE_DIR"
   resolve_known_susfs_rejects >/dev/null
@@ -936,6 +1049,30 @@ grep -Fq '#include <linux/susfs_def.h>' "$SUSFS_VENDOR_FIXTURE_DIR/fs/super.c" \
   || fail "SM8650 SUSFS recovery did not add the superblock header"
 grep -Fq 'extern bool susfs_is_current_ksu_domain(void);' "$SUSFS_VENDOR_FIXTURE_DIR/fs/super.c" \
   || fail "SM8650 SUSFS recovery did not add the superblock domain declaration"
+test ! -e "$SUSFS_VENDOR_FIXTURE_DIR/mm/memory.c.rej" \
+  || fail "SM8550 SUSFS recovery left the memory.c include reject in place"
+diff -u - "$SUSFS_VENDOR_FIXTURE_DIR/mm/memory.c" <<'EOF'
+#include <linux/vmalloc.h>
+#ifdef CONFIG_KSU_SUSFS_SUS_MAP
+#include <linux/susfs_def.h>
+#endif // #ifdef CONFIG_KSU_SUSFS_SUS_MAP
+#include <linux/swap_slots.h>
+#include <trace/hooks/mm.h>
+EOF
+(
+  cd "$SUSFS_VENDOR_FIXTURE_DIR"
+  cp memory-original.c mm/memory.c
+  cp memory-include.patch mm/memory.c.rej
+  cat >> mm/memory.c.rej <<'EOF'
+@@ -7248 +7251 @@
+-		break;
++		continue;
+EOF
+  if resolve_known_susfs_rejects || [[ ! -f mm/memory.c.rej ]]; then
+    fail "SM8550 SUSFS recovery discarded an unrelated memory.c reject"
+  fi
+  cmp memory-original.c mm/memory.c
+)
 
 # Link the generated SELinux compatibility object with all combinations of
 # native symbols. Source inspection alone misses duplicate definitions at LTO.
@@ -1162,6 +1299,7 @@ EOF
 chmod +x "$KPM_VERIFY_FIXTURE/toolchain/llvm-nm"
 (
   cd "$KPM_VERIFY_FIXTURE"
+  KSU_TYPE=SukiSU-Ultra-with-susfs-zeromount-KPM
   export KSU_DRIVER_DIR=drivers
   export CLANG_ROOT="$KPM_VERIFY_FIXTURE/toolchain"
   export KERNEL_BRANCH=test-branch
@@ -1354,7 +1492,7 @@ mkdir -p \
   "$ANYKERNEL_PACKAGE_FIXTURE_DIR/magisk-apk/lib/arm64-v8a" \
   "$ANYKERNEL_PACKAGE_FIXTURE_DIR/work/sm8550/out/arch/arm64/boot" \
   "$ANYKERNEL_PACKAGE_FIXTURE_DIR/work/sm8650/out/arch/arm64/boot" \
-  "$ANYKERNEL_PACKAGE_FIXTURE_DIR/work/sm8550/SukiSU-Ultra/userspace/ksud/bin/aarch64" \
+  "$ANYKERNEL_PACKAGE_FIXTURE_DIR/work/sm8550/SukiSU-Nova/userspace/ksud/bin/aarch64" \
   "$ANYKERNEL_PACKAGE_FIXTURE_DIR/bin"
 printf '%s\n' \
   'kernel.string=placeholder' \
@@ -1402,17 +1540,20 @@ printf '%s\n' stale > "$ANYKERNEL_PACKAGE_FIXTURE_DIR/work/AnyKernel3/Image"
 printf '%s\n' image > "$ANYKERNEL_PACKAGE_FIXTURE_DIR/work/sm8550/out/arch/arm64/boot/Image"
 printf '%s\n' image > "$ANYKERNEL_PACKAGE_FIXTURE_DIR/work/sm8650/out/arch/arm64/boot/Image"
 (
-  # Packaging must require proof for the exact Image it includes.
+  # Packaging must require proof for the exact Image and Nova payload.
+  KSU_TYPE=SukiSU-Ultra-with-susfs-nomount-KPM
+  BUILT_KPM_PAYLOAD_SHA256="$(printf 'payload' | sha256sum | awk '{print $1}')"
   . "$SCRIPT_DIR/../lib/kpm-image.sh"
   {
     echo patched=true
     echo "patch_version=$KPM_PATCH_VERSION"
     echo "tools_sha256=$KPM_TOOLS_SHA256"
     echo "payload_sha256=$KPM_PAYLOAD_SHA256"
+    echo "payload_commit=$KPM_PAYLOAD_COMMIT"
     echo "image_sha256=$(sha256sum "$ANYKERNEL_PACKAGE_FIXTURE_DIR/work/sm8550/out/arch/arm64/boot/Image" | awk '{print $1}')"
   } > "$ANYKERNEL_PACKAGE_FIXTURE_DIR/work/sm8550/kpm-image-proof.txt"
 )
-printf '%s\n' sukisu-arm64-busybox > "$ANYKERNEL_PACKAGE_FIXTURE_DIR/work/sm8550/SukiSU-Ultra/userspace/ksud/bin/aarch64/busybox"
+printf '%s\n' sukisu-arm64-busybox > "$ANYKERNEL_PACKAGE_FIXTURE_DIR/work/sm8550/SukiSU-Nova/userspace/ksud/bin/aarch64/busybox"
 printf '%s\n' magisk-arm64-magiskboot > "$ANYKERNEL_PACKAGE_FIXTURE_DIR/magisk-apk/lib/arm64-v8a/libmagiskboot.so"
 printf '%s\n' magisk-arm64-busybox > "$ANYKERNEL_PACKAGE_FIXTURE_DIR/magisk-apk/lib/arm64-v8a/libbusybox.so"
 (
@@ -1436,7 +1577,7 @@ chmod +x \
   "$ANYKERNEL_PACKAGE_FIXTURE_DIR/bin/jq" \
   "$ANYKERNEL_PACKAGE_FIXTURE_DIR/bin/zip" \
   "$ANYKERNEL_PACKAGE_FIXTURE_DIR/bin/readelf" \
-  "$ANYKERNEL_PACKAGE_FIXTURE_DIR/work/sm8550/SukiSU-Ultra/userspace/ksud/bin/aarch64/busybox"
+  "$ANYKERNEL_PACKAGE_FIXTURE_DIR/work/sm8550/SukiSU-Nova/userspace/ksud/bin/aarch64/busybox"
 
 for package_timestamp in 20260101_000000 20260101_000001; do
   (
@@ -1455,7 +1596,8 @@ for package_timestamp in 20260101_000000 20260101_000001; do
     MODULES_COMMIT=2222222222222222222222222222222222222222 \
     CLANG_VERSION=test-clang \
     KSU_TYPE=SukiSU-Ultra-with-susfs-nomount-KPM \
-    KSU_REPO=https://github.com/SukiSU-Ultra/SukiSU-Ultra.git \
+    BUILT_KPM_PAYLOAD_SHA256="$(printf 'payload' | sha256sum | awk '{print $1}')" \
+    KSU_REPO=https://github.com/SukiSU-Nova/SukiSU-Nova.git \
     KSU_COMMIT=3333333333333333333333333333333333333333 \
     SUSFS_REF=test \
     SUSFS_COMMIT=4444444444444444444444444444444444444444 \
@@ -1541,7 +1683,7 @@ done
   cd "$ANYKERNEL_PACKAGE_FIXTURE_DIR/work"
   PATH="$ANYKERNEL_PACKAGE_FIXTURE_DIR/bin:$PATH" \
   SOC=sm8650 \
-  PROFILE_ID=sm8650-oneplus12-crdroid \
+  PROFILE_ID=sm8650-oneplus12-lineage \
   TARGET_NAME='OnePlus 12' \
   DEVICE_CODENAMES=waffle \
   DEVICE_NAMES='waffle OP5929L1 OP595DL1' \
@@ -1566,7 +1708,7 @@ done
   ANYKERNEL_COMMIT="$ANYKERNEL_PACKAGE_COMMIT" \
   bash "$ANYKERNEL_PACKAGE_SCRIPT" >/dev/null
 )
-test -s "$ANYKERNEL_PACKAGE_FIXTURE_DIR/work/release-assets/sm8650-oneplus12-crdroid_KernelSU-Next-with-susfs_111111111111_20260101_000002_rom-gki-compat.zip" \
+test -s "$ANYKERNEL_PACKAGE_FIXTURE_DIR/work/release-assets/sm8650-oneplus12-lineage_KernelSU-Next-with-susfs_111111111111_20260101_000002_rom-gki-compat.zip" \
   || fail "OnePlus 12 package with arm64 tools was not produced"
 grep -Fxq 'supported.versions=17' "$ANYKERNEL_PACKAGE_FIXTURE_DIR/work/AnyKernel3/anykernel.sh" \
   || fail "crDroid 13 OnePlus 12 package does not enforce Android 17"
@@ -1760,6 +1902,19 @@ for nomount_layout in fs common/fs; do
     )
   done
 done
+cat > "$NOMOUNT_SOURCE_FIXTURE/kernel/src/nomount.h" <<'EOF'
+#define NOMOUNT_BASE_VERSION "23"
+#ifdef NOMOUNT_COMMIT_COUNT
+    #define NOMOUNT_VERSION ""NOMOUNT_BASE_VERSION" ("NOMOUNT_COMMIT_COUNT")"
+#else
+    #define NOMOUNT_VERSION NOMOUNT_BASE_VERSION
+#endif
+EOF
+assert_eq "23" "$(detect_nomount_version "$NOMOUNT_SOURCE_FIXTURE/kernel/src")" \
+  "vendored NoMount reports the base protocol version"
+git -C "$NOMOUNT_SOURCE_FIXTURE" remote add origin https://github.com/maxsteeel/nomount.git
+assert_eq "23 (2)" "$(detect_nomount_version "$NOMOUNT_SOURCE_FIXTURE/kernel/src")" \
+  "standalone NoMount reports the compiled version with the commit count"
 printf '%s\n' '#define NOMOUNT_VERSION UNKNOWN_VERSION_EXPRESSION' \
   > "$NOMOUNT_SOURCE_FIXTURE/kernel/src/nomount.h"
 if detect_nomount_version "$NOMOUNT_SOURCE_FIXTURE/kernel/src" >/dev/null 2>&1; then

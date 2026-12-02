@@ -151,6 +151,7 @@ EXTRACT_CERT_SOURCE="$(detect_extract_cert_source)" || {
   exit 1
 }
 repair_extract_cert_key_pass_guard "$EXTRACT_CERT_SOURCE"
+repair_libbpf_strchr_qualifier
 install_ksu_variant "${KSU_TYPE}"
 apply_finasu_compat
 if [[ "$KSU_TYPE" == FinaSU* ]]; then
@@ -265,6 +266,9 @@ if [[ "$KSU_TYPE" == *susfs* ]]; then
   require_config_disabled out/.config CONFIG_KSU_MANUAL_HOOK
   if [[ "$KSU_TYPE" == SukiSU-Ultra-with-susfs* ]]; then
     require_config_enabled out/.config CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
+    if [[ "$KSU_TYPE" != *zeromount* ]]; then
+      require_config_enabled out/.config CONFIG_KSU_SUSFS_INLINE_HOOK
+    fi
   else
     require_config_disabled out/.config CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
   fi
@@ -395,7 +399,24 @@ COMPILE_STARTED_AT="$(date +%s)"
   done
 ) &
 BUILD_RESOURCE_MONITOR_PID=$!
-if ! make -j"$(nproc)" "${MAKE_ARGS[@]}" Image 2>&1 | tee build.log; then
+if ! (
+  if [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted ]] && grep -Fxq 'CONFIG_LTO_CLANG_FULL=y' out/.config; then
+    # Reclaim memory inside the build scope before Full LTO starves the runner.
+    memory_high_mib="$(awk '$1 == "MemTotal:" {print int($2 * 0.8 / 1024)}' /proc/meminfo)"
+    # Move only this subprocess so the log pipe and runner stay outside the scope.
+    if ! sudo -n systemd-run --scope --quiet --expand-environment=no \
+      --property="MemoryHigh=${memory_high_mib}M" -- bash -euc '
+        scope="$(cut -d: -f3 /proc/self/cgroup)"
+        [[ "$scope" == /*.scope ]]
+        printf "%s\n" "$1" > "/sys/fs/cgroup${scope}/cgroup.procs"
+      ' bash "$BASHPID"; then
+      echo "::error::Could not set up the hosted runner's Full LTO memory scope."
+      exit 1
+    fi
+    echo "[build] Full LTO memory.high set to ${memory_high_mib} MiB."
+  fi
+  exec make -j"$(nproc)" "${MAKE_ARGS[@]}" Image
+) 2>&1 | tee build.log; then
   COMPILE_SECONDS=$(($(date +%s) - COMPILE_STARTED_AT))
   ccache --show-stats || true
   echo "==== BUILD ERROR SUMMARY ===="
