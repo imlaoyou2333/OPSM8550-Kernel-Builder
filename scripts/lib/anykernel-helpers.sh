@@ -182,6 +182,10 @@ configure_anykernel_properties() {
   local device_name
   local devices=()
 
+  if [[ ! "$android_versions" =~ ^1[2-7]$ ]]; then
+    echo "::error::AnyKernel requires exactly one known Android major version."
+    return 1
+  fi
   read -r -a devices <<< "$device_names"
   [[ "${#devices[@]}" -gt 0 ]] || {
     echo "::error::At least one AnyKernel3 device codename is required."
@@ -347,8 +351,12 @@ install_anykernel_arm64_magiskboot() {
     magiskboot_file="$temp_dir/magiskboot"
     busybox_file="$temp_dir/busybox"
 
+    local cached="${MAGISK_CACHE_DIR:-}/$expected_apk_sha256.apk"
     if [[ -n "$local_apk" ]]; then
       cp "$local_apk" "$apk_file"
+    elif [[ -n "${MAGISK_CACHE_DIR:-}" && -f "$cached" ]] &&
+         printf '%s  %s\n' "$expected_apk_sha256" "$cached" | sha256sum --check --status; then
+      cp "$cached" "$apk_file"
     else
       curl --retry 5 --retry-delay 3 --retry-all-errors -fL "$apk_url" -o "$apk_file"
     fi
@@ -356,6 +364,10 @@ install_anykernel_arm64_magiskboot() {
       echo "::error::Magisk APK checksum verification failed."
       return 1
     }
+    if [[ -n "${MAGISK_CACHE_DIR:-}" && -z "$local_apk" ]]; then
+      mkdir -p "$MAGISK_CACHE_DIR"
+      cp "$apk_file" "$cached"
+    fi
     unzip -p "$apk_file" lib/arm64-v8a/libmagiskboot.so > "$magiskboot_file"
     printf '%s  %s\n' "$expected_magiskboot_sha256" "$magiskboot_file" | sha256sum --check --status || {
       echo "::error::arm64 MagiskBoot checksum verification failed."
@@ -457,4 +469,28 @@ add_anykernel_preflight_diagnostics() {
   grep -Fq "Bundled MagiskBoot ABI: $busybox_abi" "$file"
   [[ "$remove_injected_mkbootfs" != true ]] || \
     grep -Fq 'Removing incompatible app-injected mkbootfs' "$file"
+}
+
+# Run after AnyKernel mounts the installed ROM and before it launches anykernel.sh.
+install_android_check() {
+  local updater="$1" checker="$2" tools="$3" tmp_file
+  local check='android_check=$(sh tools/check-android.sh "$BOOTMODE") || abort " " "$android_check" "Android verification failed. Aborting...";'
+  tmp_file="$(mktemp)"
+  awk -v check="$check" '
+    $0 == "do_versioncheck;" {
+      if (previous != "do_devicecheck;") exit 1
+      print check
+      print "ui_print \"$android_check\";"
+      found++
+      next
+    }
+    { previous=$0; print }
+    END { if (found != 1) exit 1 }
+  ' "$updater" > "$tmp_file" || {
+    rm -f "$tmp_file"
+    echo "::error::Unrecognized AnyKernel Android version check."
+    return 1
+  }
+  replace_file_preserving_mode "$tmp_file" "$updater"
+  install -m 755 "$checker" "$tools/check-android.sh"
 }
