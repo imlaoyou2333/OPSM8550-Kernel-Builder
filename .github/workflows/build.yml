@@ -147,8 +147,12 @@ jobs:
 
     steps:
       - name: Checkout pipeline
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Plan matrix and release packages
+        id: plan
         env:
           INPUT_BUILD_PROFILE: ${{ inputs.build_profile }}
           INPUT_KERNEL_BRANCH: ${{ inputs.kernel_branch }}
